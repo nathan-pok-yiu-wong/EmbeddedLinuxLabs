@@ -50,7 +50,7 @@ The partAdditional folder starts empty. This is where your additional part goes.
 To clean all directories and remove all drivers: ./runall clean
 
 
-To submit your solution: ./runall.sh submit 
+To submit your solution: ./runall.sh submit
 The script generates a .tar.bz2 archive. Please upload this
 archive to quercus (only one team member needs to do this).
 
@@ -60,7 +60,7 @@ ERROR: Removing 'timer': No such file or directory
 These errors can be ignored.
 
 
-If you would like to clarify your interpretation of the exercise instructions 
+If you would like to clarify your interpretation of the exercise instructions
 or provide any additional information to the grader, PLEASE TYPE IT HERE:
 
 
@@ -68,7 +68,16 @@ or provide any additional information to the grader, PLEASE TYPE IT HERE:
 ADDITIONAL PART (leave blank if you did not do one)
 Which part it is based on (3 or 4):
 
+4
+
 What I added:
+
+part additional is an extention of part 4 where I also enabled and used the "Freefall"
+detection that the ADXL345 has built in to detect and output a message when its dropped
+
+Of course I didn't test it though as per your request, but you are free to examine the
+code.
 
 How to use it (what to do with the board, what shows on the terminal):
 
+Drop me :3 (or don't, the fate of the board is in your hands)

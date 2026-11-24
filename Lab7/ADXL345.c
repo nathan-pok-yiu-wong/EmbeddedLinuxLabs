@@ -194,7 +194,6 @@ void ADXL345_Init() {
     ADXL345_REG_WRITE (ADXL345_REG_OFSZ, 0);
 
     // Init tap detection
-
     // Tap threshhold - 3g                    (62.5mg/LSB)
     ADXL345_REG_WRITE(ADXL345_REG_THRESH_TAP, 0b00110000);
     // Max tap durration - 20ms               (625us/LSB)  - 0 disables single & double tap
@@ -205,8 +204,16 @@ void ADXL345_Init() {
     ADXL345_REG_WRITE(ADXL345_REG_WINDOW,     0b11110000);
     // Tap axes control   ( 7..4 - unused | 3 - Suppress | 2 X_EN | 1 - Y_EN | 0 Z_EN )
     ADXL345_REG_WRITE(ADXL345_REG_TAP_AXES,   0b00000111);
+
+    // Freefall: triggers when ALL axes stay below the threshold for the given time
+    // Threshold - ~560mg                     (62.5mg/LSB, datasheet suggests 0x05-0x09)
+    ADXL345_REG_WRITE(ADXL345_REG_THRESH_FF,  0x09);
+    // Time - 100ms                           (5ms/LSB, datasheet suggests 0x14-0x46)
+    ADXL345_REG_WRITE(ADXL345_REG_TIME_FF,    0x14);
+
     // Enable
-    ADXL345_REG_WRITE(ADXL345_REG_INT_ENABLE, XL345_SINGLETAP | XL345_DOUBLETAP);
+    ADXL345_REG_WRITE(ADXL345_REG_INT_ENABLE,
+        XL345_SINGLETAP | XL345_DOUBLETAP | XL345_FREEFALL);
 
     // start measure
     ADXL345_REG_WRITE (ADXL345_REG_POWER_CTL, XL345_MEASURE);

@@ -61,7 +61,7 @@ void Pinmux_Config(void);
 
 /* Bit values in DATA_FORMAT                                            */
 
-/* Register values read in DATAX0 through DATAZ1 are dependant on the 
+/* Register values read in DATAX0 through DATAZ1 are dependant on the
    value specified in data format.  Customer code will need to interpret
    the data as desired.                                                 */
 #define XL345_RANGE_2G             0x00
@@ -124,5 +124,8 @@ void Pinmux_Config(void);
 #define ADXL345_REG_LATENCY                     0x22
 #define ADXL345_REG_WINDOW                      0x23
 #define ADXL345_REG_TAP_AXES                    0x2A
+
+#define ADXL345_REG_THRESH_FF   0x28    // Freefall parameters
+#define ADXL345_REG_TIME_FF     0x29
 
 #endif
