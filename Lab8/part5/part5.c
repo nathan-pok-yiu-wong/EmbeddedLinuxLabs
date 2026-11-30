@@ -27,7 +27,7 @@ void *video_thread(void *arg);
 int  rec_init(void);            // NEW
 void rec_tick(void);            // NEW
 void rec_on_key(int note, int pressed);   // NEW
-
+int set_processor_affinity(unsigned int core);
 
 #define VOLUME (MAX_VOLUME >> 4)    // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
 #define video_BYTES 8               // number of characters to read from /dev/video
@@ -77,6 +77,7 @@ sem_t mutex;    // Mutex to control access to updating key presses
 
 int main(int argc, char *argv[])
 {
+    set_processor_affinity(0);
     int fd_key = -1, fd_audio = -1, fd_video = -1, event_size = sizeof(struct input_event);
     void *LW_virtual;
     int err;
@@ -190,6 +191,7 @@ int main(int argc, char *argv[])
 
 void *audio_thread(void *arg)
 {
+    set_processor_affinity(1);
     unsigned int m;
     int sample, i;
 
@@ -219,6 +221,7 @@ void *audio_thread(void *arg)
 
 void *video_thread(void *arg)
 {
+    set_processor_affinity(0);
     int fd_video = *(int *)arg;
     char video_buffer[video_BYTES + 1];  // buffer for video char data
     char command[64];
@@ -455,4 +458,21 @@ int rec_init(void)
         return -1;
     }
     return 0;
+}
+
+// Set the current thread’s affinity to the core specified
+int set_processor_affinity(unsigned int core)
+{
+    cpu_set_t cpuset;
+    pthread_t current_thread = pthread_self();
+    if (core >= sysconf(_SC_NPROCESSORS_ONLN))
+    {
+        printf("CPU Core %d does not exist!\n", core);
+        return -1;
+    }
+    // Zero out the cpuset mask
+    CPU_ZERO(&cpuset);
+    // Set the mask bit for specified core
+    CPU_SET(core, &cpuset);
+    return pthread_setaffinity_np(current_thread, sizeof(cpu_set_t), &cpuset);
 }

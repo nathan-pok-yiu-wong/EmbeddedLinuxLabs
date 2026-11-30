@@ -33,6 +33,7 @@
 static int key_to_note(int code);
 void *audio_thread(void *arg);
 void *video_thread(void *arg);
+int set_processor_affinity(unsigned int core);
 
 // Using a pre-compputed sine table for better compute efficency (only compute sin() once and then reference a table)
 #define TABLE_SIZE 4096
@@ -51,6 +52,7 @@ sem_t mutex;    // Mutex to control access to updating key presses
 
 int main(int argc, char *argv[])
 {
+    set_processor_affinity(0);
     int fd_key = -1, fd_audio = -1, fd_video, event_size = sizeof(struct input_event);
     void *LW_virtual;
     int err, i, n;
@@ -141,6 +143,7 @@ int main(int argc, char *argv[])
 
 void *audio_thread(void *arg)
 {
+    set_processor_affinity(1);
     unsigned int m;
     int sample, i;
 
@@ -170,6 +173,7 @@ void *audio_thread(void *arg)
 
 void *video_thread(void *arg)
 {
+    set_processor_affinity(0);
     int fd_video = *(int *)arg;
     char video_buffer[video_BYTES + 1];  // buffer for video char data
     char command[64];
@@ -238,4 +242,21 @@ static int key_to_note(int code)
         case KEY_I: return 12;
         default:    return -1;  // not a piano key
     }
+}
+
+// Set the current thread’s affinity to the core specified
+int set_processor_affinity(unsigned int core)
+{
+    cpu_set_t cpuset;
+    pthread_t current_thread = pthread_self();
+    if (core >= sysconf(_SC_NPROCESSORS_ONLN))
+    {
+        printf("CPU Core %d does not exist!\n", core);
+        return -1;
+    }
+    // Zero out the cpuset mask
+    CPU_ZERO(&cpuset);
+    // Set the mask bit for specified core
+    CPU_SET(core, &cpuset);
+    return pthread_setaffinity_np(current_thread, sizeof(cpu_set_t), &cpuset);
 }

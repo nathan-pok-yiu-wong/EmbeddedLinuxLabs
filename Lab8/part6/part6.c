@@ -30,6 +30,7 @@ void *video_thread(void *arg);
 int  rec_init(void);
 void rec_tick(void);
 void rec_on_key(int note, int pressed);
+int set_processor_affinity(unsigned int core);
 
 // Audio character-driver helpers (defined at the bottom of the file)
 static void audio_drv_init(void);
@@ -84,6 +85,8 @@ sem_t mutex;    // Mutex to control access to updating key presses
 
 int main(int argc, char *argv[])
 {
+    set_processor_affinity(0);
+
     // NOTE: fd_audio is the global above; do NOT redeclare it here or it will shadow the global
     int fd_key = -1, fd_video = -1, event_size = sizeof(struct input_event);
     int err;
@@ -197,6 +200,7 @@ int main(int argc, char *argv[])
 
 void *audio_thread(void *arg)
 {
+    set_processor_affinity(1);
     unsigned int m;
     int sample, i;
 
@@ -229,6 +233,7 @@ void *audio_thread(void *arg)
 
 void *video_thread(void *arg)
 {
+    set_processor_affinity(0);
     int fd_video = *(int *)arg;
     char video_buffer[video_BYTES + 1];  // buffer for video char data
     char command[64];
@@ -478,4 +483,21 @@ static void audio_drv_write(int sample)
     write(fd_audio, buf, n);
     n = snprintf(buf, sizeof(buf), "right %d", sample);
     write(fd_audio, buf, n);
+}
+
+// Set the current thread’s affinity to the core specified
+int set_processor_affinity(unsigned int core)
+{
+    cpu_set_t cpuset;
+    pthread_t current_thread = pthread_self();
+    if (core >= sysconf(_SC_NPROCESSORS_ONLN))
+    {
+        printf("CPU Core %d does not exist!\n", core);
+        return -1;
+    }
+    // Zero out the cpuset mask
+    CPU_ZERO(&cpuset);
+    // Set the mask bit for specified core
+    CPU_SET(core, &cpuset);
+    return pthread_setaffinity_np(current_thread, sizeof(cpu_set_t), &cpuset);
 }
