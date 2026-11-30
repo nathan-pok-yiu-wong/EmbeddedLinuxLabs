@@ -1,4 +1,3 @@
-#include <cstdint>
 #define _GNU_SOURCE
 #include <sched.h>
 
@@ -20,6 +19,12 @@
 
 /**  your part 3 user code here  **/
 
+// If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
+#define VOLUME (MAX_VOLUME >> 4)
+#define NUM_NOTES 13
+#define KEY_PRESSED 1
+#define KEY_RELEASED 0
+
 static int key_to_note(int code);
 void *audio_thread(void *arg);
 
@@ -32,10 +37,6 @@ static double phase_inc[NUM_NOTES];       // table entries per sample
 // The frequencies of the notes (C, C#/Db, D, D#/Eb, E, F, F#/Gb, G, G#/Ab, A, a#/Bb, B, C)
 static double note_freq[NUM_NOTES] = {261.626, 277.183, 293.665, 311.127, 329.628, 349.228,
     369.994, 391.995, 415.305, 440.000, 466.164, 493.883, 523.251};
-
-// If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
-#define VOLUME (MAX_VOLUME >> 4)
-#define NUM_NOTES 13
 
 volatile unsigned int * audio_ptr;                      // virtual address pointer to audio device
 volatile unsigned int keys_played = 0b0000000000000;    // 13 keys, each represented by one bit, 1 = on, 0 = off
@@ -50,7 +51,7 @@ int main(int argc, char *argv[])
 
     int fd_key = -1, fd_audio = -1, event_size = sizeof(struct input_event);
     void *LW_virtual;
-    int err;
+    int err, i, n;
     pthread_t tid;
 
     // Get keyboard dev
@@ -78,9 +79,9 @@ int main(int argc, char *argv[])
     Audio_Init();
 
     // init tables for note compute
-    for (int i = 0; i < TABLE_SIZE; i++)
+    for (i = 0; i < TABLE_SIZE; i++)
         sine_table[i] = sin(2.0 * M_PI * i / TABLE_SIZE);
-    for (int n = 0; n < NUM_NOTES; n++)
+    for (n = 0; n < NUM_NOTES; n++)
         phase_inc[n] = note_freq[n] * TABLE_SIZE / SAMPLING_RATE;
 
     // Spawn audio thread
