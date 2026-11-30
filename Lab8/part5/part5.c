@@ -419,29 +419,21 @@ void rec_tick(void)
 
 int rec_init(void)
 {
-    if (open("/dev/stopwatch", O_RDWR) == -1)
-    {
-        printf("Could not open one of /dev/stopwatch\n");
+    if ((fd_sw = open("/dev/stopwatch", O_RDWR)) == -1) {
+        printf("Could not open /dev/stopwatch: %s\n", strerror(errno));
         return -1;
-    };
-    
-    if (open("/dev/IntelFPGAUP/KEY", O_RDONLY) == -1)
-    {
-        printf("Could not open one of /dev/IntelFPGAUP/KEY\n");
+    }
+    if ((fd_keys = open("/dev/IntelFPGAUP/KEY", O_RDONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/KEY: %s\n", strerror(errno));
         return -1;
-    };
-
-    if (open("/dev/IntelFPGAUP/LEDR", O_WRONLY) == -1)
-    {
-        printf("Could not open one of /dev/IntelFPGAUP/LEDR\n");
+    }
+    if ((fd_led = open("/dev/IntelFPGAUP/LEDR", O_WRONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/LEDR: %s\n", strerror(errno));
         return -1;
-    };
-
-    if (open("/dev/IntelFPGAUP/HEX", O_WRONLY) == -1)
-    {
-        printf("Could not open one of /dev/IntelFPGAUP/HEX\n");
+    }
+    if ((fd_hex = open("/dev/IntelFPGAUP/HEX", O_WRONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/HEX: %s\n", strerror(errno));
         return -1;
-    };
-
-    return 1;
+    }
+    return 0;
 }
