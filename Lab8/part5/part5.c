@@ -222,14 +222,15 @@ void *video_thread(void *arg)
     int fd_video = *(int *)arg;
     char video_buffer[video_BYTES + 1];  // buffer for video char data
     char command[64];
-    int screen_x, screen_y, mid, amp, count, prev_y, x, y, sum, len;
+    int screen_x, screen_y, mid, amp, count, prev_y, x, y, len;
     unsigned int last, m, i;
     double t;
+    float sum;
 
     while (read (fd_video, video_buffer, video_BYTES));    // read the video port until EOF
     sscanf (video_buffer, "%3d %3d", &screen_x, &screen_y);
 
-    mid = screen_y / 2, amp = screen_x / 2 - 4;     // 4 px margin, so no clamping needed
+    mid = screen_y / 2, amp = screen_y / 2 - 4;     // 4 px margin, so no clamping needed
     last = ~0u;                            // forces a first draw
 
     while(1)
@@ -254,7 +255,7 @@ void *video_thread(void *arg)
                     sum = 0;
                     for (i = m; i; i &= i - 1)      // Loop for each component
                     {
-                        int n = __builtin_ctz(m);   // lowest set bit = next active note
+                        int n = __builtin_ctz(i);   // lowest set bit = next active note
                         sum += sine_table[(int)(t * note_freq[n] * TABLE_SIZE) & (TABLE_SIZE - 1)];
                     }
                     y = mid - (int)(sum / count * amp);
