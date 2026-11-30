@@ -93,7 +93,7 @@ int main(int argc, char *argv[])
     }
 
     // Open video device
-    if ((fd_video = open("/dev/video", O_RDWR)) == -1) {
+    if ((fd_video = open("/dev/IntelFPGAUP/video", O_RDWR)) == -1) {
         printf("Error opening /dev/video: %s\n", strerror(errno));
         return -1;
     }
