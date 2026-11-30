@@ -123,9 +123,10 @@ int main(int argc, char *argv[])
     Audio_Init();
 
     // init tables for note compute
-    for (int i = 0; i < TABLE_SIZE; i++)
+    int i, n;
+    for (i = 0; i < TABLE_SIZE; i++)
         sine_table[i] = sin(2.0 * M_PI * i / TABLE_SIZE);
-    for (int n = 0; n < NUM_NOTES; n++)
+    for (n = 0; n < NUM_NOTES; n++)
         phase_inc[n] = note_freq[n] * TABLE_SIZE / SAMPLING_RATE;
 
     // Spawn audio thread
@@ -367,7 +368,8 @@ static void start_record(void)
 
 static void stop_record(void)
 {
-    for (int n = 0; n < NUM_NOTES; n++)          /* close any notes still held */
+    int n;
+    for (n = 0; n < NUM_NOTES; n++)          /* close any notes still held */
         if (keys_played & (1u << n)) log_event(n, 0);
     rec_state = ST_IDLE;
     set_led(0x0);
