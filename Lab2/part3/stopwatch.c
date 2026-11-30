@@ -26,8 +26,6 @@ irq_handler_t timer0_irq_handler(int irq, void *dev_id, struct pt_regs *regs)
 	if (time > 0)
 		time -= 1;
 
-	time -= 1;
-
 	min = time / 6000;
 	*HEX5_HEX4_ptr = seg7_pattern[min / 10] << 8;				// most significant minute digit
 	*HEX5_HEX4_ptr |= seg7_pattern[min % 10];					// least significant minute digit

@@ -1,4 +1,4 @@
-#include "physical.h"
+#include "../include/physical.h"
 #include "../include/address_map_arm.h"
 #include <time.h>
 #include <stdio.h>
@@ -32,7 +32,9 @@ unsigned char seg_table[128] = {
     [' '] = 0b00000000,
 };
 
+unsigned char terminal_table[] = {'i', 'n', 't', 'E', 'L', 'S', 'o', 'C', 'F', 'P', 'G', 'A'};
 unsigned char code[LEN];
+unsigned char term[LEN];
 
 
 
@@ -65,10 +67,11 @@ int main(void)
     ts.tv_nsec = 250000000; // 0.25 ms
 
     // Encode an entry to each character's HEX display
+ 
     for (int i = 0; i < LEN; i++)
     {
         code[i] = seg_table[message[i] & 0x7F];
-    }   
+    }
 
     while(!stop)
     {
@@ -76,6 +79,7 @@ int main(void)
         for (int i = 0; i < DISPLAY; i++)
         {
             w[i] = code[(pos + i) % LEN];
+            term[i] = terminal_table[(pos + i) % LEN];
         }
 
         *HEX5_HEX4_ptr = (w[0] << 8)  | 
@@ -86,6 +90,8 @@ int main(void)
                          (w[4] << 8)  |
                          (w[5]);
         
+        printf("%c %c %c %c %c %c", term[0], term[1], term[2], term[3], term[4], term[5]);
+
         if (scroll)
         {
             pos = (pos + 1) % LEN;
