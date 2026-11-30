@@ -18,29 +18,23 @@
 #include "defines.h"
 #include "physical.h"
 
-/*
-#include "video.h"
-#include "KEY.h"
-#include "HEX.h"
-#include "LEDR.h"
-*/
-
-#include <stdarg.h>
-
-
 /**  your part 6 user code here  **/
 
-// Define constants that was also in audio.h since we need them here
+// Define constants that were also in audio.h since we need them here
 #define SAMPLING_RATE 8000
-#define MAX_VOLUME 0x7FFFFFF
+#define MAX_VOLUME 0x7FFFFFFF        // NOTE: make sure this matches the value in your audio.h
 
 static int key_to_note(int code);
 void *audio_thread(void *arg);
 void *video_thread(void *arg);
-int  rec_init(void);            // NEW
-void rec_tick(void);            // NEW
-void rec_on_key(int note, int pressed);   // NEW
+int  rec_init(void);
+void rec_tick(void);
+void rec_on_key(int note, int pressed);
 
+// Audio character-driver helpers (defined at the bottom of the file)
+static void audio_drv_init(void);
+static void audio_drv_wait(void);
+static void audio_drv_write(int sample);
 
 #define VOLUME (MAX_VOLUME >> 4)    // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
 #define video_BYTES 8               // number of characters to read from /dev/video
@@ -52,6 +46,7 @@ void rec_on_key(int note, int pressed);   // NEW
 #define SW_START_HSEC  (59*6000 + 59*100 + 99)   /* 59:59:99 in 1/100 s */
 #define KEY_RELEASED 0
 #define KEY_PRESSED 1
+#define HEX_BLANK "000000"
 
 // Using a pre-compputed sine table for better compute efficency (only compute sin() once and then reference a table)
 #define TABLE_SIZE 4096
@@ -82,15 +77,15 @@ int fd_sw = -1, fd_keys = -1, fd_led = -1, fd_hex = -1;
 int prev_keys = 0;
 unsigned int last_shown = ~0u;
 
-static int fd_audio = -1; // No longer using a virtual address pointer to audio device
+static int fd_audio = -1; // Audio is now accessed through /dev/IntelFPGAUP/audio, not a mapped pointer
 volatile unsigned int keys_played = 0b0000000000000;    // 13 keys, each represented by one bit, 1 = on, 0 = off
 
 sem_t mutex;    // Mutex to control access to updating key presses
 
 int main(int argc, char *argv[])
 {
-    int fd_key = -1, fd_audio = -1, fd_video = -1, event_size = sizeof(struct input_event);
-    void *LW_virtual;
+    // NOTE: fd_audio is the global above; do NOT redeclare it here or it will shadow the global
+    int fd_key = -1, fd_video = -1, event_size = sizeof(struct input_event);
     int err;
     pthread_t tid_audio, tid_video;
 
@@ -126,11 +121,13 @@ int main(int argc, char *argv[])
     audio_drv_init();
 
     // Initialize and open all the required devices for recording
+    // (rec_init prints its own error message on failure)
     if (rec_init() == -1)
-    {
-        printf("Could not open one of /dev/stopwatch, /dev/KEY, /dev/LEDR, /dev/HEX\n");
         return -1;
-    }
+
+    // Blank the HEX displays at startup
+    write(fd_hex, HEX_BLANK, strlen(HEX_BLANK));
+    last_shown = ~0u;
 
     // init tables for note compute
     int i, n;
@@ -304,12 +301,21 @@ static int key_to_note(int code)
 
 static unsigned int sw_read_hsec(void)          /* driver returns "MM:SS:DD" */
 {
-    char buf[32] = {0};
-    int mm = 0, ss = 0, dd = 0;
-    lseek(fd_sw, 0, SEEK_SET);
-    if (read(fd_sw, buf, sizeof(buf) - 1) > 0)
-        sscanf(buf, "%d:%d:%d", &mm, &ss, &dd);
-    return mm * 6000 + ss * 100 + dd;
+    static unsigned int last_hsec = 0;          // fallback if a read fails
+    char buf[32];
+    int mm, ss, dd, r, tries;
+
+    for (tries = 0; tries < 3; tries++) {
+        memset(buf, 0, sizeof(buf));
+        lseek(fd_sw, 0, SEEK_SET);
+        r = read(fd_sw, buf, sizeof(buf) - 1);
+        if (r > 0 && sscanf(buf, "%d:%d:%d", &mm, &ss, &dd) == 3) {
+            last_hsec = mm * 6000 + ss * 100 + dd;
+            break;                              // good read
+        }
+        // r == 0 was the EOF read; loop and read again for real data
+    }
+    return last_hsec;
 }
 
 static void sw_load_start(void)
@@ -396,6 +402,8 @@ static void start_playback(void)
     play_idx = 0;
     sw_load_start();
     rec_state = ST_PLAYING;
+    write(fd_hex, HEX_BLANK, strlen(HEX_BLANK));
+    last_shown = ~0u;
     set_led(0x2);
 }
 
@@ -421,8 +429,12 @@ void rec_tick(void)
         start_playback();
 
     if (rec_state != ST_IDLE) {
+
         unsigned int now = elapsed_hsec();
-        show_hex(now);
+        if (rec_state == ST_RECORDING)
+        {
+            show_hex(now);                       // only show the time while recording
+        }
 
         if (rec_state == ST_PLAYING) {
             while (play_idx < rec_count && rec_buf[play_idx].t <= now) {
@@ -436,16 +448,28 @@ void rec_tick(void)
 
 int rec_init(void)
 {
-    fd_sw   = open("/dev/stopwatch", O_RDWR);
-    fd_keys = open("/dev/KEY",       O_RDONLY);
-    fd_led  = open("/dev/LEDR",      O_WRONLY);
-    fd_hex  = open("/dev/HEX",       O_WRONLY);
-    return (fd_sw < 0 || fd_keys < 0 || fd_led < 0 || fd_hex < 0) ? -1 : 0;
+    if ((fd_sw = open("/dev/stopwatch", O_RDWR)) == -1) {
+        printf("Could not open /dev/stopwatch: %s\n", strerror(errno));
+        return -1;
+    }
+    if ((fd_keys = open("/dev/IntelFPGAUP/KEY", O_RDONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/KEY: %s\n", strerror(errno));
+        return -1;
+    }
+    if ((fd_led = open("/dev/IntelFPGAUP/LEDR", O_WRONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/LEDR: %s\n", strerror(errno));
+        return -1;
+    }
+    if ((fd_hex = open("/dev/IntelFPGAUP/HEX", O_WRONLY)) == -1) {
+        printf("Could not open /dev/IntelFPGAUP/HEX: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
-static void audio_drv_init(void)         { write(fd_audio, "init", 4); }   // clear FIFOs
+static void audio_drv_init(void) { write(fd_audio, "init", 4); }     // clear FIFOs
 
-static void audio_drv_wait(void)         {     write(fd_audio, "waitw", 5); }  // block until write FIFO has space
+static void audio_drv_wait(void) { write(fd_audio, "waitw", 5); }   // block until write FIFO has space
 
 static void audio_drv_write(int sample)
 {

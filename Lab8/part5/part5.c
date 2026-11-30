@@ -39,6 +39,7 @@ void rec_on_key(int note, int pressed);   // NEW
 #define SW_START_HSEC  (59*6000 + 59*100 + 99)   /* 59:59:99 in 1/100 s */
 #define KEY_RELEASED 0
 #define KEY_PRESSED 1
+#define HEX_BLANK "000000"
 
 // Using a pre-compputed sine table for better compute efficency (only compute sin() once and then reference a table)
 #define TABLE_SIZE 4096
@@ -117,6 +118,9 @@ int main(int argc, char *argv[])
 
     // Initialize Audio core
     Audio_Init();
+
+    write(fd_hex, HEX_BLANK, strlen(HEX_BLANK));
+    last_shown = ~0u;
 
     // init tables for note compute
     int i, n;
@@ -287,12 +291,21 @@ static int key_to_note(int code)
 
 static unsigned int sw_read_hsec(void)          /* driver returns "MM:SS:DD" */
 {
-    char buf[32] = {0};
-    int mm = 0, ss = 0, dd = 0;
-    lseek(fd_sw, 0, SEEK_SET);
-    if (read(fd_sw, buf, sizeof(buf) - 1) > 0)
-        sscanf(buf, "%d:%d:%d", &mm, &ss, &dd);
-    return mm * 6000 + ss * 100 + dd;
+    static unsigned int last_hsec = 0;          // fallback if a read fails
+    char buf[32];
+    int mm, ss, dd, r, tries;
+
+    for (tries = 0; tries < 3; tries++) {
+        memset(buf, 0, sizeof(buf));
+        lseek(fd_sw, 0, SEEK_SET);
+        r = read(fd_sw, buf, sizeof(buf) - 1);
+        if (r > 0 && sscanf(buf, "%d:%d:%d", &mm, &ss, &dd) == 3) {
+            last_hsec = mm * 6000 + ss * 100 + dd;
+            break;                              // good read
+        }
+        // r == 0 was the EOF read; loop and read again for real data
+    }
+    return last_hsec;
 }
 
 static void sw_load_start(void)
@@ -379,6 +392,8 @@ static void start_playback(void)
     play_idx = 0;
     sw_load_start();
     rec_state = ST_PLAYING;
+    write(fd_hex, HEX_BLANK, strlen(HEX_BLANK));
+    last_shown = ~0u;
     set_led(0x2);
 }
 
@@ -404,8 +419,12 @@ void rec_tick(void)
         start_playback();
 
     if (rec_state != ST_IDLE) {
+
         unsigned int now = elapsed_hsec();
-        show_hex(now);
+        if (rec_state == ST_RECORDING)
+        {
+            show_hex(now);
+        }
 
         if (rec_state == ST_PLAYING) {
             while (play_idx < rec_count && rec_buf[play_idx].t <= now) {
