@@ -35,6 +35,7 @@ static double note_freq[NUM_NOTES] = {261.626, 277.183, 293.665, 311.127, 329.62
 
 // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
 #define VOLUME (MAX_VOLUME >> 4)
+#define NUM_NOTES 13
 
 volatile unsigned int * audio_ptr;                      // virtual address pointer to audio device
 volatile unsigned int keys_played = 0b0000000000000;    // 13 keys, each represented by one bit, 1 = on, 0 = off
