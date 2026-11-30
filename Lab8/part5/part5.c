@@ -106,11 +106,7 @@ int main(int argc, char *argv[])
     }
 
     // Initialize and open all the required devices for recording
-    if (rec_init() == -1)
-    {
-        printf("Could not open one of /dev/stopwatch, /dev/KEY, /dev/LEDR, /dev/HEX\n");
-        return -1;
-    }
+    rec_init();
 
     // Create access to the FPGA light-weight bridge
     if ((fd_audio = open_physical (fd_audio)) == -1)
@@ -423,9 +419,29 @@ void rec_tick(void)
 
 int rec_init(void)
 {
-    fd_sw   = open("/dev/stopwatch", O_RDWR);
-    fd_keys = open("/dev/KEY",       O_RDONLY);
-    fd_led  = open("/dev/LEDR",      O_WRONLY);
-    fd_hex  = open("/dev/HEX",       O_WRONLY);
-    return (fd_sw < 0 || fd_keys < 0 || fd_led < 0 || fd_hex < 0) ? -1 : 0;
+    if (open("/dev/stopwatch", O_RDWR) == -1)
+    {
+        printf("Could not open one of /dev/stopwatch\n");
+        return -1;
+    };
+    
+    if (open("/dev/KEY", O_RDONLY) == -1)
+    {
+        printf("Could not open one of /dev/KEY\n");
+        return -1;
+    };
+
+    if (open("/dev/LEDR", O_WRONLY) == -1)
+    {
+        printf("Could not open one of /dev/LEDR\n");
+        return -1;
+    };
+
+    if (open("/dev/HEX", O_WRONLY) == -1)
+    {
+        printf("Could not open one of /dev/HEX\n");
+        return -1;
+    };
+
+    return 1;
 }
