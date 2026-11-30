@@ -21,6 +21,15 @@
 
 /**  your part 4 user code here  **/
 
+#define VOLUME (MAX_VOLUME >> 4)    // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
+#define video_BYTES 8               // number of characters to read from /dev/video
+#define NUM_NOTES 13
+#define WINDOW_SEC 0.015            // Fixed time window for audio visualization, with 320 col should result in ~4 cycles of middle C
+#define WAVE_COLOR 0x07E0           // green
+#define GREY 0xC618                 // grey
+#define KEY_PRESSED 1
+#define KEY_RELEASED 0
+
 static int key_to_note(int code);
 void *audio_thread(void *arg);
 void *video_thread(void *arg);
@@ -35,13 +44,6 @@ static double phase_inc[NUM_NOTES];       // table entries per sample
 static double note_freq[NUM_NOTES] = {261.626, 277.183, 293.665, 311.127, 329.628, 349.228,
     369.994, 391.995, 415.305, 440.000, 466.164, 493.883, 523.251};
 
-#define VOLUME (MAX_VOLUME >> 4)    // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
-#define video_BYTES 8               // number of characters to read from /dev/video
-#define NUM_NOTES 13
-#define WINDOW_SEC 0.015            // Fixed time window for audio visualization, with 320 col should result in ~4 cycles of middle C
-#define WAVE_COLOR 0x07E0           // green
-#define GREY 0xC618                 // grey
-
 volatile unsigned int * audio_ptr;                      // virtual address pointer to audio device
 volatile unsigned int keys_played = 0b0000000000000;    // 13 keys, each represented by one bit, 1 = on, 0 = off
 
@@ -51,7 +53,7 @@ int main(int argc, char *argv[])
 {
     int fd_key = -1, fd_audio = -1, fd_video = -1, event_size = sizeof(struct input_event);
     void *LW_virtual;
-    int err;
+    int err, i, n;
     pthread_t tid_audio, tid_video;
 
     struct input_event ev;
@@ -89,9 +91,9 @@ int main(int argc, char *argv[])
     Audio_Init();
 
     // init tables for note compute
-    for (int i = 0; i < TABLE_SIZE; i++)
+    for (i = 0; i < TABLE_SIZE; i++)
         sine_table[i] = sin(2.0 * M_PI * i / TABLE_SIZE);
-    for (int n = 0; n < NUM_NOTES; n++)
+    for (n = 0; n < NUM_NOTES; n++)
         phase_inc[n] = note_freq[n] * TABLE_SIZE / SAMPLING_RATE;
 
     // Spawn audio thread
@@ -203,8 +205,8 @@ void *video_thread(void *arg)
                     sum = 0;
                     for (i = m; i; i &= i - 1)      // Loop for each component
                     {
-                        int n = __builtin_ctz(m);   // lowest set bit = next active note
-                        sum += sine_table[(int)(t * note_freq[n] * TABLE_SIZE) & (TABLE_SIZE - 1)];
+                        int n = __builtin_ctz(m);                                                       // lowest set bit = next active note
+                        sum += sine_table[(int)(t * note_freq[n] * TABLE_SIZE) & (TABLE_SIZE - 1)];     // Sum of component notes
                     }
                     y = mid - (int)(sum / count * amp);
                 }
