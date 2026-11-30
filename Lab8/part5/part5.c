@@ -19,11 +19,15 @@
 #include "defines.h"
 #include "physical.h"
 
-/**  your part 4 user code here  **/
+/**  your part 5 user code here  **/
 
 static int key_to_note(int code);
 void *audio_thread(void *arg);
 void *video_thread(void *arg);
+int  rec_init(void);            // NEW
+void rec_tick(void);            // NEW
+void rec_on_key(int note, int pressed);   // NEW
+
 
 #define VOLUME (MAX_VOLUME >> 4)    // If note is '1', then volume is max volume / 16 (this ensures sum of all 13 will not exceed max)
 #define video_BYTES 8               // number of characters to read from /dev/video
