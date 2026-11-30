@@ -425,21 +425,21 @@ int rec_init(void)
         return -1;
     };
     
-    if (open("/dev/KEY", O_RDONLY) == -1)
+    if (open("/dev/IntelFPGAUP/KEY", O_RDONLY) == -1)
     {
-        printf("Could not open one of /dev/KEY\n");
+        printf("Could not open one of /dev/IntelFPGAUP/KEY\n");
         return -1;
     };
 
-    if (open("/dev/LEDR", O_WRONLY) == -1)
+    if (open("/dev/IntelFPGAUP/LEDR", O_WRONLY) == -1)
     {
-        printf("Could not open one of /dev/LEDR\n");
+        printf("Could not open one of /dev/IntelFPGAUP/LEDR\n");
         return -1;
     };
 
-    if (open("/dev/HEX", O_WRONLY) == -1)
+    if (open("/dev/IntelFPGAUP/HEX", O_WRONLY) == -1)
     {
-        printf("Could not open one of /dev/HEX\n");
+        printf("Could not open one of /dev/IntelFPGAUP/HEX\n");
         return -1;
     };
 
