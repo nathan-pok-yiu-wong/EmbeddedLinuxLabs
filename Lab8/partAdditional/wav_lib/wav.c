@@ -1,5 +1,5 @@
 #include "wav.h"
-#include <filesystem>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,9 +44,9 @@ int wav_load(const char *path, wav_t *out)
     if (fread(id, 1, 4, file) != 4 || memcmp(id, "WAVE", 4)) goto done;
 
     // Walk chunks
-    while (fread(id, 1, 4, file) != 4 && read32(file, &size) == 0)
+    while (fread(id, 1, 4, file) == 4 && read32(file, &size) == 0)
     {
-        if (!memcmp(id, "fmt", 4))
+        if (!memcmp(id, "fmt ", 4))
         {
             // Check that header/format is OK
             if (size < 16 || read16(file, &format) || read16(file, &channels)
@@ -66,7 +66,55 @@ int wav_load(const char *path, wav_t *out)
                 status = WAV_ERR_UNSUPPORTED;
                 goto done;
             }
+
+            // Files might claim false size, clamp
+            long pos = ftell(file);
+            fseek(file, 0, SEEK_END);
+            long left = ftell(file) - pos;
+            fseek(file, pos, SEEK_SET);
+            if (size > (uint32_t)left)
+                size = (uint32_t)left;
+
+            // Malloc how much space we need to read the frame
+            size_t frame_bytes = 2u * channels;
+            raw = malloc(size ? size : 1);
+            if (!raw)
+            {
+                status = WAV_ERR_MEM;
+                goto done;
+            }
+            size_t frames = fread(raw, 1, size, file) / frame_bytes;
+
+            // Malloc how much space we need to store all frames
+            out->data = malloc((frames ? frames : 1) * sizeof(int16_t));
+            if (!out->data)
+            {
+                status = WAV_ERR_MEM;
+                goto done;
+            }
+
+            // Decode and downmix
+            size_t i;
+            for (i = 0; i < frames; i++)
+            {
+                int accumilator = 0;
+                int c;
+                for (c = 0; c < channels; c++)
+                {
+                    const uint8_t *p = raw + i * frame_bytes + 2u * c;
+                    accumilator += (int16_t)(uint16_t)(p[0] | p[1] << 8);
+                }
+                out->data[i] = (int16_t)(accumilator / channels);
+            }
+
+            out->frames = frames;
+            out->rate = rate;
+            status = WAV_OK;
+            goto done;
+
         }
+        else if (fseek(file, (long)size + (size & 1), SEEK_CUR))
+            goto done;  // Skip unknown chunk
     }
 
 done:
