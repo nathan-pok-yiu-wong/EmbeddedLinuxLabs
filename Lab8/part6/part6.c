@@ -1,4 +1,3 @@
-#include <sys/poll.h>
 #define _GNU_SOURCE
 #include <sched.h>
 #include <stdio.h>
@@ -23,6 +22,12 @@
 // Define constants that were also in audio.h since we need them here
 #define SAMPLING_RATE 8000
 #define MAX_VOLUME 0x7FFFFFFF        // NOTE: make sure this matches the value in your audio.h
+
+// Piano-style envelope: while a key is held the note decays exponentially,
+// and when it is released it dies away quickly (instead of cutting off with a click)
+#define DECAY_SEC   1.5             // time constant while held (amplitude falls to ~37% every DECAY_SEC; ~10 s to inaudible)
+#define RELEASE_SEC 0.08            // time constant after release
+#define ENV_FLOOR   0.001f          // below this (-60 dB) the note is treated as silent
 
 static int key_to_note(int code);
 void *audio_thread(void *arg);
@@ -201,8 +206,14 @@ int main(int argc, char *argv[])
 void *audio_thread(void *arg)
 {
     set_processor_affinity(1);
-    unsigned int m;
+
+    unsigned int held, prev_held = 0, new_press, m, sounding = 0;
     int sample, i;
+    float env[NUM_NOTES] = {0};     // current amplitude of each note, 0.0 .. 1.0
+
+    // Per-sample multipliers: env *= factor each sample gives exp(-t / time_constant)
+    const float decay_mul   = (float)exp(-1.0 / (SAMPLING_RATE * DECAY_SEC));
+    const float release_mul = (float)exp(-1.0 / (SAMPLING_RATE * RELEASE_SEC));
 
     while(1)
     {
@@ -213,18 +224,36 @@ void *audio_thread(void *arg)
             audio_drv_wait();
 
             sem_wait(&mutex);
-            m = keys_played;             // fresh snapshot each sample
+            held = keys_played;             // fresh snapshot each sample
             sem_post(&mutex);
 
-            sample = 0;
-            while (m) {
-                int n = __builtin_ctz(m);             // lowest set bit = next active note
-                m &= m - 1;                           // clear it
-                sample += (int)(VOLUME * sine_table[(int)phase[n]]);
-                phase[n] += phase_inc[n];
-                if (phase[n] >= TABLE_SIZE) phase[n] -= TABLE_SIZE;
+            // Keys pressed since the previous sample: play at full vol
+            new_press = held & ~prev_held;
+            prev_held = held;
+            for (m = new_press; m; m &= m - 1)
+            {
+                int n = __builtin_ctz(m);
+                if (env[n] < ENV_FLOOR)
+                    phase[n] = 0;        // note was silent: start at a zero crossing (no click)
+                env[n] = 1.0f;
+                sounding |= 1u << n;
             }
 
+            sample = 0;
+            for (m = sounding; m; m &= m - 1)    // held notes AND notes still ringing out after release
+            {
+                int n = __builtin_ctz(m);
+                sample += (int)(VOLUME * env[n] * sine_table[(int)phase[n]]);
+                phase[n] += phase_inc[n];
+                if (phase[n] >= TABLE_SIZE) phase[n] -= TABLE_SIZE;
+
+                env[n] *= (held & (1u << n)) ? decay_mul : release_mul;
+                if (env[n] < ENV_FLOOR)
+                {
+                    env[n] = 0;
+                    sounding &= ~(1u << n);     // fully faded, stop computing it
+                }
+            }
             // Write to buffer (BOTH LEFT AND RIGHT CHANNELS)
             audio_drv_write(sample);
         }
