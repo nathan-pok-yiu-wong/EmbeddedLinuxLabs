@@ -22,7 +22,6 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/types.h>
-#include <stdint.h>
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
@@ -66,7 +65,7 @@ MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
 enum waveform { WAVE_SINE, WAVE_SAW, WAVE_TRIANGLE, WAVE_SQUARE, WAVE_COUNT };
 
 // 7-seg bit patterns for digits 0-9
-char seg7[10] = {0b00111111, 0b00000110, 0b01011011, 0b01001111, 0b01100110,
+static const u8 seg7[10] = {0b00111111, 0b00000110, 0b01011011, 0b01001111, 0b01100110,
                  0b01101101, 0b01111101, 0b00000111, 0b01111111, 0b01100111};
 
 
@@ -74,13 +73,15 @@ char seg7[10] = {0b00111111, 0b00000110, 0b01011011, 0b01001111, 0b01100110,
 /* 1. Module state                                                      */
 /* ------------------------------------------------------------------ */
 
-void *LW_virtual;             // used to map physical addresses for the light-weight bridge
+static void *LW_virtual;      // used to map physical addresses for the light-weight bridge
 volatile int * LEDR_ptr;      // virtual address for the LEDR port
 volatile int * SW_ptr;        // virtual address for the SW port
 volatile int * HEX3_HEX0_ptr; // virtual pointer to HEX displays
 volatile int * HEX5_HEX4_ptr; // virtual pointer to HEX displays
 volatile int * GPIO0_ptr;     // virtual address for the GPIO0 port
 volatile int * timer_ptr;     // virtual address for the timer
+
+static u32 phase, phase_step;
 
 static enum waveform cur_wave;
 static int cur_freq_hz;           /* 10..160, shown on HEX */
@@ -151,25 +152,24 @@ static void update_frequency(void) {
 
 static u32 step_from_freq(void)
 {
-	/* TODO: phase increment per tick for the requested frequency.
-	 * Hint: output cycles/second = (step * TICK_HZ) / 2^PHASE_BITS. */
-	uint32_t step = ( cur_freq_hz * 2^PHASE_BITS ) / TICK_HZ;
-	step = step & ((1u << PHASE_BITS) - 1); // Since phase bits = 24, we need to mask the extra out.
-
-	return 0;
+	/* phase increment per tick for the requested frequency. */
+	return ((u32)cur_freq_hz << PHASE_BITS ) / TICK_HZ;
 }
 
 static void write_pin(int level)
 {
-	/* TODO: set/clear bit D0 of the JP1 data register without
-	 * disturbing the other bits. */
+	/* set/clear bit D0 of the JP1 data register without disturbing the other bits. */
+	if (level)
+	    *GPIO0_ptr |= 0x1;
+	else
+		*GPIO0_ptr &= ~0x1;
 }
 
 /* ------------------------------------------------------------------ */
 /* 4. Modulator: turn a table value into the next output bit            */
 /* ------------------------------------------------------------------ */
 
-static int next_output_bit(u16 level)
+static int next_output_bit(uint16_t level)
 {
 	/* TODO: choose ONE and implement it.
 	 *  (a) Pulse-density / first-order delta-sigma:
@@ -201,6 +201,8 @@ static irqreturn_t timer_isr(int irq, void *dev_id)
 	//Clear interrupt
 	*timer_ptr = 0;
 
+	phase = (phase + phase_step) & PHASE_MASK;
+	index = phase >> (PHASE_BITS - 8);
 
 
 	return IRQ_HANDLED;
@@ -210,21 +212,25 @@ static irqreturn_t timer_isr(int irq, void *dev_id)
 /* 6. Hardware setup                                                    */
 /* ------------------------------------------------------------------ */
 
-static void setup_jp1(void)
-{
-	/* TODO: make D0 an output (direction register = base + 4). */
-}
+// static void setup_jp1(void)
+// {
+// 	/* TODO: make D0 an output (direction register = base + 4). */
+// }
 
 static void setup_timer(void)
 {
-	/* TODO: write the 32-bit reload value for TICK_HZ as two 16-bit
-	 * halves, then set START | CONT | ITO in the control register.
-	 * Optionally stop the timer first. */
+    u32 reload = TIMER_CLK_HZ / TICK_HZ;   /* 10,000 at 10 kHz */
+	*(timer_ptr + 1) = 0x8;                /* stop */
+	*(timer_ptr + 2) = reload & 0xFFFF;    /* low half */
+	*(timer_ptr + 3) = reload >> 16;       /* high half */
+	*timer_ptr = 0;                        /* clear TO */
+	*(timer_ptr + 1) = 0x7;                /* START | CONT | ITO */
 }
 
 static void stop_timer(void)
 {
-	/* TODO: STOP bit, and disable ITO. */
+    *(timer_ptr + 1) = 0x8;                /* STOP, ITO off */
+	*timer_ptr = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -244,26 +250,32 @@ static int __init generator_init(void)
 	 *  - handle errors: undo what you already did before returning
 	 */
 	// generate a virtual address for the FPGA lightweight bridge
-    LW_virtual = ioremap_nocache (LW_BRIDGE_BASE, LW_BRIDGE_SPAN);
-    SW_ptr = LW_virtual + SW_BASE;               // virtual address for SW port
-    LEDR_ptr = LW_virtual + LEDR_BASE;           // virtual address for LEDR port
-    HEX3_HEX0_ptr = LW_virtual + HEX3_HEX0_BASE; // virtual address for HEX port
-    HEX5_HEX4_ptr = LW_virtual + HEX5_HEX4_BASE; // virtual address for HEX port
-    GPIO0_ptr = LW_virtual + GPIO0_BASE;         // virtual address for GPIO0
-    timer_ptUse of undeclared identifier 'u32' (clang undeclared_var_use)r = LW_virtual + TIMER1_BASE;        // virtual address for timer
+	LW_virtual = ioremap_nocache(LW_BRIDGE_BASE, LW_BRIDGE_SPAN); /* plain ioremap() on newer kernels */
+	if (!LW_virtual)
+		return -ENOMEM;
 
-    // HEX DISPLAY
-    *HEX3_HEX0_ptr = 0;       // display blank
-    *HEX5_HEX4_ptr = 0;       // display blank
+	SW_ptr        = LW_virtual + SW_OFFSET;
+	LEDR_ptr      = LW_virtual + LEDR_OFFSET;
+	HEX3_HEX0_ptr = LW_virtual + HEX3_0_OFFSET;
+	HEX5_HEX4_ptr = LW_virtual + HEX5_4_OFFSET;   /* define as 0x00030 */
+	GPIO0_ptr     = LW_virtual + JP1_OFFSET;
+	timer_ptr     = LW_virtual + TIMER_OFFSET;
 
-    // Set gpio_0 to output
-    *(GPIO0_ptr + 1) = 0xFFFFFFFF;
+	*HEX3_HEX0_ptr = 0;
+	*HEX5_HEX4_ptr = 0;
+	*(GPIO0_ptr + 1) = 0x1;            /* only D0 is an output */
 
-    // Register the interrupt handler.
-    return request_irq(TIMER1_IRQ, (irq_handler_t)irq_handler, IRQF_SHARED, "signal_generator",
-        (void *)(irq_handler));
+	err = request_irq(TIMER_IRQ, (irq_handler_t)timer_isr, IRQF_SHARED,
+	                  "signal_generator", (void *)timer_isr);
+	if (err) {
+		iounmap(LW_virtual);
+		return err;
+	}
 
-	return err;
+	cur_freq_hz = 0;                   /* forces the first update */
+	update_frequency();
+	setup_timer();                     /* start the timer last */
+	return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -277,11 +289,14 @@ static void __exit generator_exit(void)
 	 *  - drive the pin low, clear LEDR and HEX
 	 *  - iounmap()
 	 */
-	*HEX3_HEX0_ptr = 0;       // display blank
-	*HEX5_HEX4_ptr = 0;       // display blank
-    *LEDR_ptr = 0;             // turn off LEDs
-    iounmap (LW_virtual);    // de-register irq handler
-    free_irq (TIMER1_IRQ, (void*) irq_handler);
+
+	stop_timer();                              /* stop interrupts first */
+	free_irq(TIMER_IRQ, (void *)timer_isr);    /* same dev_id as request_irq */
+	write_pin(0);
+	*HEX3_HEX0_ptr = 0;
+	*HEX5_HEX4_ptr = 0;
+	*LEDR_ptr = 0;
+	iounmap(LW_virtual);                       /* unmap last */
 }
 
 module_init(generator_init);
