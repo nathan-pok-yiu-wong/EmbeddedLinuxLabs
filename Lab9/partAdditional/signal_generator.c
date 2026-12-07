@@ -22,6 +22,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/types.h>
+#include <stdint.h>
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
@@ -59,19 +60,28 @@ MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
 #define TICK_HZ          10000 // Needs to be high enough to maintain resolution but low enough to not overload CPU
                                // additional constraint: 100MHz / TICK_HZ needs to divide evenly
 #define TABLE_SIZE       256   // 256 results in the index just being the top 8 bits of the phase
-#define PHASE_BITS       0     /* TODO */
+#define PHASE_BITS       24
 #define DUTY_MAX         255   // 3.3v spans 158 pixels, 2^7 < 158 to 2^8 needed
 
 enum waveform { WAVE_SINE, WAVE_SAW, WAVE_TRIANGLE, WAVE_SQUARE, WAVE_COUNT };
+
+// 7-seg bit patterns for digits 0-9
+char seg7[10] = {0b00111111, 0b00000110, 0b01011011, 0b01001111, 0b01100110,
+                 0b01101101, 0b01111101, 0b00000111, 0b01111111, 0b01100111};
+
 
 /* ------------------------------------------------------------------ */
 /* 1. Module state                                                      */
 /* ------------------------------------------------------------------ */
 
-static void __iomem *lw_base;     /* ioremap'd bridge */
+void *LW_virtual;             // used to map physical addresses for the light-weight bridge
+volatile int * LEDR_ptr;      // virtual address for the LEDR port
+volatile int * SW_ptr;        // virtual address for the SW port
+volatile int * HEX3_HEX0_ptr; // virtual pointer to HEX displays
+volatile int * HEX5_HEX4_ptr; // virtual pointer to HEX displays
+volatile int * GPIO0_ptr;     // virtual address for the GPIO0 port
+volatile int * timer_ptr;     // virtual address for the timer
 
-static u32 phase;                 /* phase accumulator */
-static u32 phase_step;            /* added to phase every tick */
 static enum waveform cur_wave;
 static int cur_freq_hz;           /* 10..160, shown on HEX */
 
@@ -86,35 +96,67 @@ static int cur_freq_hz;           /* 10..160, shown on HEX */
  * TODO: fill in, e.g. generate offline (Python/C on your PC) and paste, or
  * build with an integer-only method at module init.
  * Think about: what range should each entry cover (0..DUTY_MAX)? */
-static u16 wave_table[WAVE_COUNT][TABLE_SIZE ? TABLE_SIZE : 1];
+static u16 wave_table[WAVE_COUNT][TABLE_SIZE] =
+        { [WAVE_SINE] = {128, 131, 134, 137, 140, 144, 147, 150, 153, 156, 159, 162, 165, 168, 171, 174, 177,
+        179, 182, 185, 188, 191, 193, 196, 199, 201, 204, 206, 209, 211, 213, 216, 218, 220, 222, 224, 226, 228, 230, 232, 234, 235,
+        237, 239, 240, 241, 243, 244, 245, 246, 248, 249, 250, 250, 251, 252, 253, 253, 254, 254, 254, 255, 255, 255, 255, 255, 255,
+        255, 254, 254, 254, 253, 253, 252, 251, 250, 250, 249, 248, 246, 245, 244, 243, 241, 240, 239, 237, 235, 234, 232, 230, 228,
+        226, 224, 222, 220, 218, 216, 213, 211, 209, 206, 204, 201, 199, 196, 193, 191, 188, 185, 182, 179, 177, 174, 171, 168, 165,
+        162, 159, 156, 153, 150, 147, 144, 140, 137, 134, 131, 128, 125, 122, 119, 116, 112, 109, 106, 103, 100, 97, 94, 91, 88, 85,
+        82, 79, 77, 74, 71, 68, 65, 63, 60, 57, 55, 52, 50, 47, 45, 43, 40, 38, 36, 34, 32, 30, 28, 26, 24, 22, 21, 19, 17, 16, 15,
+        13, 12, 11, 10, 8, 7, 6, 6, 5, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 6, 7, 8, 10, 11, 12, 13, 15,
+        16, 17, 19, 21, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 43, 45, 47, 50, 52, 55, 57, 60, 63, 65, 68, 71, 74, 77, 79, 82, 85,
+        88, 91, 94, 97, 100, 103, 106, 109, 112, 116, 119, 122, 125},
+        [WAVE_SAW] = {0},           // TODO
+        [WAVE_TRIANGLE] = {0},      // TODO
+        [WAVE_SQUARE] = {[0 ... 127] = 255, [128 ... 255] = 0} };
 
-static void build_tables(void)
-{
-	/* TODO */
-}
 
 /* ------------------------------------------------------------------ */
 /* 3. Helpers                                                           */
 /* ------------------------------------------------------------------ */
 
-static u32 freq_from_switches(u32 sw)
-{
-	/* TODO: SW9-6 -> 10..160 Hz */
-	return 0;
+static void update_frequency(void) {
+    // Want square wave frequency to be 10 Hz  +  SW[9:6]*10 Hz.
+    // This gives range of 10 Hz to 160 Hz square wave.
+    // Configure the timer to count down from SW[9:6] * 10
+    unsigned int temp_freq = 10 + 10 * (((*SW_ptr) & 0x3FF) >> 6);
+    unsigned int digit;
+    *LEDR_ptr = *SW_ptr;
+
+    if (cur_freq_hz != temp_freq) {
+        cur_freq_hz = temp_freq;
+
+        // Configure and start timer. Timer runs at 100 MHz, so cycles to count down is
+        // 100 M / frequency / 2. Divide by extra 2 because need two timeouts per period of
+        // the square wave (one for rise edge, one for falling edge).
+        *timer_ptr = 0;                                     // clear timeout bit
+        *(timer_ptr + 1) = 0x8;                             // stop the timer
+        *(timer_ptr + 2) = 50000000 / cur_freq_hz;            // set Counter start (low)
+        *(timer_ptr + 3) = (50000000 / cur_freq_hz) >> 16;    // set Counter start (high)
+        *(timer_ptr + 1) = 0x7;                             // start, continuous, interrupts
+
+        // Display frequency, from 10 to 160, on HEX displays
+        digit = 0;
+        *HEX3_HEX0_ptr = seg7[digit] << 24;
+        digit = temp_freq / 100;
+        *HEX3_HEX0_ptr |= seg7[digit] << 16;
+        temp_freq = temp_freq % 100;
+        digit = temp_freq / 10;
+        *HEX3_HEX0_ptr |= seg7[digit] << 8;
+        digit = temp_freq % 10;
+        *HEX3_HEX0_ptr |= seg7[digit];
+    }
 }
 
-static u32 step_from_freq(u32 freq_hz)
+static u32 step_from_freq(void)
 {
 	/* TODO: phase increment per tick for the requested frequency.
 	 * Hint: output cycles/second = (step * TICK_HZ) / 2^PHASE_BITS. */
-	return 0;
-}
+	uint32_t step = ( cur_freq_hz * 2^PHASE_BITS ) / TICK_HZ;
+	step = step & ((1u << PHASE_BITS) - 1); // Since phase bits = 24, we need to mask the extra out.
 
-static void show_freq_on_hex(int freq_hz)
-{
-	/* TODO: 7-segment encode the decimal digits of freq_hz on HEX3-HEX0.
-	 * Remember the segment bit layout (Figure 7) and that HEX3-0 share
-	 * one 32-bit register. */
+	return 0;
 }
 
 static void write_pin(int level)
@@ -155,6 +197,12 @@ static irqreturn_t timer_isr(int irq, void *dev_id)
 	 *  4. Derive the table index from the phase; look up the level.
 	 *  5. Call next_output_bit() and write_pin().
 	 */
+
+	//Clear interrupt
+	*timer_ptr = 0;
+
+
+
 	return IRQ_HANDLED;
 }
 
@@ -195,6 +243,26 @@ static int __init generator_init(void)
 	 *    for the flags and the dev_id argument)
 	 *  - handle errors: undo what you already did before returning
 	 */
+	// generate a virtual address for the FPGA lightweight bridge
+    LW_virtual = ioremap_nocache (LW_BRIDGE_BASE, LW_BRIDGE_SPAN);
+    SW_ptr = LW_virtual + SW_BASE;               // virtual address for SW port
+    LEDR_ptr = LW_virtual + LEDR_BASE;           // virtual address for LEDR port
+    HEX3_HEX0_ptr = LW_virtual + HEX3_HEX0_BASE; // virtual address for HEX port
+    HEX5_HEX4_ptr = LW_virtual + HEX5_HEX4_BASE; // virtual address for HEX port
+    GPIO0_ptr = LW_virtual + GPIO0_BASE;         // virtual address for GPIO0
+    timer_ptUse of undeclared identifier 'u32' (clang undeclared_var_use)r = LW_virtual + TIMER1_BASE;        // virtual address for timer
+
+    // HEX DISPLAY
+    *HEX3_HEX0_ptr = 0;       // display blank
+    *HEX5_HEX4_ptr = 0;       // display blank
+
+    // Set gpio_0 to output
+    *(GPIO0_ptr + 1) = 0xFFFFFFFF;
+
+    // Register the interrupt handler.
+    return request_irq(TIMER1_IRQ, (irq_handler_t)irq_handler, IRQF_SHARED, "signal_generator",
+        (void *)(irq_handler));
+
 	return err;
 }
 
@@ -209,6 +277,11 @@ static void __exit generator_exit(void)
 	 *  - drive the pin low, clear LEDR and HEX
 	 *  - iounmap()
 	 */
+	*HEX3_HEX0_ptr = 0;       // display blank
+	*HEX5_HEX4_ptr = 0;       // display blank
+    *LEDR_ptr = 0;             // turn off LEDs
+    iounmap (LW_virtual);    // de-register irq handler
+    free_irq (TIMER1_IRQ, (void*) irq_handler);
 }
 
 module_init(generator_init);
