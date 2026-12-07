@@ -116,6 +116,8 @@ int main(void)
         triggered = rising ? (prev <  TRIGGER_LEVEL && cur >= TRIGGER_LEVEL)
                            : (prev >= TRIGGER_LEVEL && cur <  TRIGGER_LEVEL);
 
+        printk("SW0 value : {%d}", rising);
+
         prev = cur;
         if (!triggered) continue; // Skip this loop if there has not been a trigger
 
