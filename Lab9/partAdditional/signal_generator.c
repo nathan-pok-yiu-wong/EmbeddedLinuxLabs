@@ -3,7 +3,7 @@
  *
  * Goal: generate sine / sawtooth / triangle / square on JP1 D0 using a
  * 1-bit modulated output (PWM or pulse-density) driven from the FPGA
- * interval timer interrupt. Every "TODO" is yours to implement.
+ * interval timer interrupt.
  *
  * Suggested switch use (SW0 is taken by the scope's trigger select in Part III):
  *   SW9-6 : frequency select (same as the lab: 0000 -> 10 Hz ... 1111 -> 160 Hz)
@@ -22,9 +22,15 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/types.h>
+#include <asm/io.h>
+#include "../include/address_map_arm.h"
+#include "../include/interrupt_ID.h"
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
+
+static u32 step_from_freq(void);
+
 
 /* ------------------------------------------------------------------ */
 /* 0. Constants                                                         */
@@ -45,7 +51,7 @@ MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
 #define TIMER_IRQ        72
 #define TIMER_CLK_HZ     100000000u
 
-/* TODO: choose these, and write down WHY (see questions below).
+/* choose these, and write down WHY (see questions below).
  *   TICK_HZ    - how often the ISR runs
  *   TABLE_SIZE - entries per waveform table (power of two is convenient)
  *   PHASE_BITS - width of the phase accumulator
@@ -61,6 +67,7 @@ MODULE_DESCRIPTION("Lab 9 extension: multi-waveform generator on JP1 D0");
 #define TABLE_SIZE       256   // 256 results in the index just being the top 8 bits of the phase
 #define PHASE_BITS       24
 #define DUTY_MAX         255   // 3.3v spans 158 pixels, 2^7 < 158 to 2^8 needed
+#define PHASE_MASK       ((1u << PHASE_BITS) - 1)
 
 enum waveform { WAVE_SINE, WAVE_SAW, WAVE_TRIANGLE, WAVE_SQUARE, WAVE_COUNT };
 
@@ -81,12 +88,12 @@ volatile int * HEX5_HEX4_ptr; // virtual pointer to HEX displays
 volatile int * GPIO0_ptr;     // virtual address for the GPIO0 port
 volatile int * timer_ptr;     // virtual address for the timer
 
-static u32 phase, phase_step;
+static u32 phase, phase_step, accumulator;
 
 static enum waveform cur_wave;
 static int cur_freq_hz;           /* 10..160, shown on HEX */
 
-/* TODO: state for your modulator (e.g. error accumulator for pulse-density
+/* state for your modulator (e.g. error accumulator for pulse-density
  * output, or high/low state for a two-interrupt PWM). */
 
 /* ------------------------------------------------------------------ */
@@ -94,7 +101,7 @@ static int cur_freq_hz;           /* 10..160, shown on HEX */
 /* ------------------------------------------------------------------ */
 
 /* No floating point in the kernel, so tables are integers.
- * TODO: fill in, e.g. generate offline (Python/C on your PC) and paste, or
+ * fill in, e.g. generate offline (Python/C on your PC) and paste, or
  * build with an integer-only method at module init.
  * Think about: what range should each entry cover (0..DUTY_MAX)? */
 static u16 wave_table[WAVE_COUNT][TABLE_SIZE] =
@@ -127,15 +134,7 @@ static void update_frequency(void) {
 
     if (cur_freq_hz != temp_freq) {
         cur_freq_hz = temp_freq;
-
-        // Configure and start timer. Timer runs at 100 MHz, so cycles to count down is
-        // 100 M / frequency / 2. Divide by extra 2 because need two timeouts per period of
-        // the square wave (one for rise edge, one for falling edge).
-        *timer_ptr = 0;                                     // clear timeout bit
-        *(timer_ptr + 1) = 0x8;                             // stop the timer
-        *(timer_ptr + 2) = 50000000 / cur_freq_hz;            // set Counter start (low)
-        *(timer_ptr + 3) = (50000000 / cur_freq_hz) >> 16;    // set Counter start (high)
-        *(timer_ptr + 1) = 0x7;                             // start, continuous, interrupts
+        phase_step = step_from_freq();
 
         // Display frequency, from 10 to 160, on HEX displays
         digit = 0;
@@ -153,6 +152,7 @@ static void update_frequency(void) {
 static u32 step_from_freq(void)
 {
 	/* phase increment per tick for the requested frequency. */
+	/* 160 << 24 still fits in a u32, so no 64-bit math needed */
 	return ((u32)cur_freq_hz << PHASE_BITS ) / TICK_HZ;
 }
 
@@ -169,17 +169,20 @@ static void write_pin(int level)
 /* 4. Modulator: turn a table value into the next output bit            */
 /* ------------------------------------------------------------------ */
 
-static int next_output_bit(uint16_t level)
+static int next_output_bit(u16 level)
 {
-	/* TODO: choose ONE and implement it.
-	 *  (a) Pulse-density / first-order delta-sigma:
+	 /*     Pulse-density / first-order delta-sigma:
 	 *        accumulate 'level', compare against a threshold, subtract
 	 *        what you "spent". One bit per tick, fixed timer reload.
-	 *  (b) Classic PWM:
-	 *        needs a counter and either a fixed fast tick or two
-	 *        interrupts per period with different timer reload values.
 	 * Return 0 or 1. */
-	return 0;
+
+	accumulator += level;                 /* level is 0..DUTY_MAX from the table */
+	if (accumulator >= DUTY_MAX) {        /* enough owed to emit a full pulse */
+		accumulator -= DUTY_MAX;          /* pay it off */
+		return 1;
+	} else {
+		return 0;
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -198,12 +201,17 @@ static irqreturn_t timer_isr(int irq, void *dev_id)
 	 *  5. Call next_output_bit() and write_pin().
 	 */
 
+	u16 level;
+
 	//Clear interrupt
 	*timer_ptr = 0;
 
-	phase = (phase + phase_step) & PHASE_MASK;
-	index = phase >> (PHASE_BITS - 8);
+	update_frequency();
 
+	phase = (phase + phase_step) & PHASE_MASK;
+	level = wave_table[WAVE_SQUARE][phase >> (PHASE_BITS - 8)];
+
+	write_pin(next_output_bit(level));
 
 	return IRQ_HANDLED;
 }
@@ -211,11 +219,6 @@ static irqreturn_t timer_isr(int irq, void *dev_id)
 /* ------------------------------------------------------------------ */
 /* 6. Hardware setup                                                    */
 /* ------------------------------------------------------------------ */
-
-// static void setup_jp1(void)
-// {
-// 	/* TODO: make D0 an output (direction register = base + 4). */
-// }
 
 static void setup_timer(void)
 {
@@ -241,7 +244,7 @@ static int __init generator_init(void)
 {
 	int err = 0;
 
-	/* TODO:
+	/*
 	 *  - ioremap the bridge
 	 *  - build_tables(), initial phase/step/wave
 	 *  - setup_jp1(), setup_timer()
@@ -284,7 +287,7 @@ static int __init generator_init(void)
 
 static void __exit generator_exit(void)
 {
-	/* TODO (reverse order of init):
+	/*  (reverse order of init):
 	 *  - stop_timer(), free_irq()
 	 *  - drive the pin low, clear LEDR and HEX
 	 *  - iounmap()
